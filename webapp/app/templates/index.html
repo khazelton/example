@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WAL Demo Console</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>PostgreSQL WAL CDC — Demo Console</h1>
+    <div class="badges">
+      <span id="state-badge" class="badge state-IDLE">IDLE</span>
+      <span id="sync-badge" class="badge sync hidden"></span>
+    </div>
+  </header>
+
+  <section class="controls">
+    <button id="btn-start">▶ Start demo</button>
+    <button id="btn-stop" disabled>■ Stop demo</button>
+    <button id="btn-pause" disabled title="Freeze the WAL consumer to simulate a listener outage. The slot keeps the WAL while the producer writes on; resume to replay the backlog.">⏸ Pause listener</button>
+    <label class="wipe" title="Run `make clean` first so the target is built from an empty database, entirely from the WAL stream.">
+      <input type="checkbox" id="wipe" /> Start fresh (wipe data)
+    </label>
+    <span id="phase-msg" class="phase">idle</span>
+    <button id="btn-query" title="Run `SELECT * FROM orders ORDER BY id DESC LIMIT 10` on both tables">⟳ Query tables (newest 10)</button>
+  </section>
+
+  <pre id="status-strip" class="hidden"></pre>
+
+  <section class="tables">
+    <div class="side">
+      <h2>PRODUCER <small>(source · 5433)</small> <span class="count" id="src-count"></span></h2>
+      <table id="src-table"><thead><tr>
+        <th>id</th><th>total_cents</th><th>status</th><th>created_at</th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+    <div class="side">
+      <h2>LISTENER <small>(target · 5434)</small> <span class="count" id="tgt-count"></span></h2>
+      <table id="tgt-table"><thead><tr>
+        <th>id</th><th>total_cents</th><th>status</th><th>created_at</th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

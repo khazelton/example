@@ -1,0 +1,15 @@
+[project]
+name = "wal-demo-webapp"
+version = "0.1.0"
+description = "Browser console for the PostgreSQL logical-WAL CDC demo"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "psycopg[binary]>=3.1",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+# Runs a uvicorn Server that unblocks SSE streams on ctrl-c (see app/__main__.py).
+wal-demo-console = "app.__main__:main"
