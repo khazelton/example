@@ -1,13 +1,15 @@
-# Load .env if present so make targets see PG_DSN etc.
+# Load .env if present so make targets see PG_SOURCE_DSN etc.
 ifneq (,$(wildcard .env))
 include .env
 export
 endif
 
 SLOT ?= wal_demo_slot
-PSQL = docker exec -i wal_demo_pg psql -U postgres -d waldemo
+PSQL_SRC = docker exec -i wal_demo_src psql -U postgres -d waldemo
+PSQL_DST = docker exec -i wal_demo_dst psql -U postgres -d waldemo
 
-.PHONY: help up down logs wait build vet consumer producer psql slots drop-slot clean
+.PHONY: help env up down wait logs build vet consumer producer \
+        psql-src psql-dst slots drop-slot show diff clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -15,23 +17,24 @@ help: ## Show this help
 env: ## Create .env from example if missing
 	@test -f .env || (cp .env.example .env && echo "created .env from .env.example")
 
-up: env ## Start postgres (wal_level=logical) and wait until healthy
+up: env ## Start source + target postgres and wait until both healthy
 	docker compose up -d
 	@$(MAKE) wait
 
-wait: ## Block until postgres healthcheck passes
-	@echo "waiting for postgres..."
-	@until [ "$$(docker inspect -f '{{.State.Health.Status}}' wal_demo_pg 2>/dev/null)" = "healthy" ]; do sleep 1; done
-	@echo "postgres healthy"
+wait: ## Block until both postgres healthchecks pass
+	@echo "waiting for postgres (source + target)..."
+	@until [ "$$(docker inspect -f '{{.State.Health.Status}}' wal_demo_src 2>/dev/null)" = "healthy" ] \
+	    && [ "$$(docker inspect -f '{{.State.Health.Status}}' wal_demo_dst 2>/dev/null)" = "healthy" ]; do sleep 1; done
+	@echo "postgres healthy (source + target)"
 
-down: ## Stop postgres, keep volume
+down: ## Stop both, keep volumes
 	docker compose down
 
-clean: ## Stop postgres and delete the data volume
+clean: ## Stop both and delete data volumes
 	docker compose down -v
 
 logs: ## Tail postgres logs
-	docker compose logs -f postgres
+	docker compose logs -f
 
 build: ## Build both binaries
 	go build ./...
@@ -39,17 +42,29 @@ build: ## Build both binaries
 vet: ## go vet
 	go vet ./...
 
-consumer: env ## Run the consumer (ctrl-c for graceful shutdown + slot drop)
+consumer: env ## Run the consumer (streams source WAL -> applies to target; ctrl-c for graceful shutdown)
 	go run ./cmd/consumer
 
-producer: env ## Run the producer once (insert order + emit WAL message)
+producer: env ## Run the producer (continuous insert/update/delete on source; ctrl-c to stop)
 	go run ./cmd/producer
 
-psql: ## Open psql in the container
-	$(PSQL)
+psql-src: ## psql shell on the source
+	$(PSQL_SRC)
 
-slots: ## List logical replication slots
-	$(PSQL) -c "SELECT slot_name, plugin, active, restart_lsn, confirmed_flush_lsn FROM pg_replication_slots;"
+psql-dst: ## psql shell on the target
+	$(PSQL_DST)
+
+slots: ## List logical replication slots (on source)
+	$(PSQL_SRC) -c "SELECT slot_name, plugin, active, restart_lsn, confirmed_flush_lsn FROM pg_replication_slots;"
 
 drop-slot: ## Force-drop the slot (use if a consumer died without cleanup)
-	$(PSQL) -c "SELECT pg_drop_replication_slot('$(SLOT)');"
+	$(PSQL_SRC) -c "SELECT pg_drop_replication_slot('$(SLOT)');"
+
+show: ## Print both orders tables side by side
+	@echo "=== SOURCE (5433) ==="; $(PSQL_SRC) -c "SELECT * FROM orders ORDER BY id;" 2>/dev/null || echo "no orders table yet"
+	@echo "=== TARGET (5434) ==="; $(PSQL_DST) -c "SELECT * FROM orders ORDER BY id;" 2>/dev/null || echo "no orders table yet"
+
+diff: ## Show rows that differ between source and target (empty = in sync)
+	@$(PSQL_SRC) -At -c "SELECT id,total_cents,status FROM orders ORDER BY id" > /tmp/wal_src.txt 2>/dev/null; \
+	 $(PSQL_DST) -At -c "SELECT id,total_cents,status FROM orders ORDER BY id" > /tmp/wal_dst.txt 2>/dev/null; \
+	 if diff -u /tmp/wal_src.txt /tmp/wal_dst.txt; then echo "IN SYNC ✓"; else echo "OUT OF SYNC ✗"; fi

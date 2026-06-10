@@ -2,3 +2,4 @@
 /producer
 /consumer
 *.exe
+.DS_Store

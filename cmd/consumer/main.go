@@ -1,12 +1,13 @@
-// Command consumer ensures the publication + logical slot exist, then streams
-// logical replication and prints custom WAL messages matching the prefix.
-// On SIGINT/SIGTERM it shuts down cleanly and (by default) drops the slot so
-// abandoned WAL is not retained.
+// Command consumer keeps a duplicate `orders` table on the target database in
+// sync with the source. It ensures a publication + logical slot on the source,
+// streams the source WAL over a replication connection, decodes the pgoutput
+// INSERT/UPDATE/DELETE messages, and applies each one to the target by primary
+// key. On SIGINT/SIGTERM it shuts down cleanly and (by default) drops the slot
+// so abandoned WAL is not retained.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -31,26 +32,41 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-
-	adminPool, err := pgxpool.New(ctx, cfg.DSN)
-	if err != nil {
-		log.Fatalf("connect admin pool: %v", err)
+	if err := cfg.RequireConsumer(); err != nil {
+		log.Fatalf("config: %v", err)
 	}
-	defer adminPool.Close()
 
-	if err := ensurePublication(ctx, adminPool, cfg.Publication); err != nil {
+	// Source admin pool: creates the publication/slot and drops the slot.
+	srcPool, err := pgxpool.New(ctx, cfg.SourceDSN)
+	if err != nil {
+		log.Fatalf("connect source admin pool: %v", err)
+	}
+	defer srcPool.Close()
+
+	// Target pool: where decoded changes are applied.
+	dstPool, err := pgxpool.New(ctx, cfg.TargetDSN)
+	if err != nil {
+		log.Fatalf("connect target pool: %v", err)
+	}
+	defer dstPool.Close()
+
+	if err := ensureTargetSchema(ctx, dstPool); err != nil {
+		log.Fatalf("ensure target schema: %v", err)
+	}
+	if err := ensurePublication(ctx, srcPool, cfg.Publication); err != nil {
 		log.Fatalf("ensure publication: %v", err)
 	}
-	if err := ensureSlot(ctx, adminPool, cfg.Slot); err != nil {
+	if err := ensureSlot(ctx, srcPool, cfg.Slot); err != nil {
 		log.Fatalf("ensure replication slot: %v", err)
 	}
 
-	replConn, err := pgconn.Connect(ctx, cfg.ReplDSN)
+	replConn, err := pgconn.Connect(ctx, cfg.SourceReplDSN)
 	if err != nil {
 		log.Fatalf("connect replication stream: %v", err)
 	}
 
-	streamErr := stream(ctx, replConn, cfg)
+	app := newApplier(dstPool)
+	streamErr := stream(ctx, replConn, app, cfg)
 
 	// Cleanup runs with a fresh context: the signal context is already
 	// canceled, but we still need to close the stream and drop the slot.
@@ -63,14 +79,13 @@ func main() {
 		log.Printf("close replication conn: %v", err)
 	}
 	if cfg.DropSlotOnExit {
-		if err := dropSlot(cleanupCtx, adminPool, cfg.Slot); err != nil {
+		if err := dropSlot(cleanupCtx, srcPool, cfg.Slot); err != nil {
 			log.Printf("drop slot: %v", err)
 		} else {
 			log.Printf("dropped replication slot %s", cfg.Slot)
 		}
 	}
 
-	// A stream error that is NOT just our own shutdown is fatal.
 	if streamErr != nil && ctx.Err() == nil {
 		log.Fatalf("stream: %v", streamErr)
 	}
@@ -79,23 +94,22 @@ func main() {
 
 // stream runs the replication receive loop until ctx is canceled or an
 // unrecoverable error occurs. A clean shutdown via ctx returns nil.
-func stream(ctx context.Context, replConn *pgconn.PgConn, cfg config.Config) error {
+func stream(ctx context.Context, replConn *pgconn.PgConn, app *applier, cfg config.Config) error {
 	sysident, err := pglogrepl.IdentifySystem(ctx, replConn)
 	if err != nil {
 		return fmt.Errorf("identify system: %w", err)
 	}
 	clientLSN := sysident.XLogPos
-	log.Printf("connected to system %s timeline %d start LSN %s", sysident.SystemID, sysident.Timeline, sysident.XLogPos)
+	log.Printf("connected to source system %s timeline %d start LSN %s", sysident.SystemID, sysident.Timeline, sysident.XLogPos)
 
 	pluginArgs := []string{
 		"proto_version '1'",
 		fmt.Sprintf("publication_names '%s'", cfg.Publication),
-		"messages 'true'",
 	}
 	if err := pglogrepl.StartReplication(ctx, replConn, cfg.Slot, sysident.XLogPos, pglogrepl.StartReplicationOptions{PluginArgs: pluginArgs}); err != nil {
 		return fmt.Errorf("start replication: %w", err)
 	}
-	log.Printf("listening on slot %s for prefix %q (ctrl-c to stop)", cfg.Slot, cfg.Prefix)
+	log.Printf("streaming slot %s -> applying to target (ctrl-c to stop)", cfg.Slot)
 
 	standbyTimeout := 10 * time.Second
 	nextStatus := time.Now().Add(standbyTimeout)
@@ -155,7 +169,9 @@ func stream(ctx context.Context, replConn *pgconn.PgConn, cfg config.Config) err
 					log.Printf("parse xlog: %v", err)
 					continue
 				}
-				handleXLog(&xld, cfg.Prefix)
+				if err := app.apply(ctx, xld.WALData); err != nil && ctx.Err() == nil {
+					log.Printf("apply: %v", err)
+				}
 				clientLSN = xld.WALStart
 			default:
 				log.Printf("unknown copydata message %x", msg.Data[0])
@@ -164,6 +180,20 @@ func stream(ctx context.Context, replConn *pgconn.PgConn, cfg config.Config) err
 			log.Printf("unexpected message: %T", rawMsg)
 		}
 	}
+}
+
+func ensureTargetSchema(ctx context.Context, pool *pgxpool.Pool) error {
+	// Same shape as the source table, but `id` is a plain BIGINT — the value is
+	// supplied by replication, not generated here.
+	const ddl = `
+	CREATE TABLE IF NOT EXISTS orders (
+		id BIGINT PRIMARY KEY,
+		total_cents INTEGER NOT NULL,
+		status TEXT NOT NULL,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	)`
+	_, err := pool.Exec(ctx, ddl)
+	return err
 }
 
 func ensurePublication(ctx context.Context, pool *pgxpool.Pool, publication string) error {
@@ -216,24 +246,6 @@ func dropSlot(ctx context.Context, pool *pgxpool.Pool, slot string) error {
 		return err
 	}
 	return lastErr
-}
-
-func handleXLog(xld *pglogrepl.XLogData, prefix string) {
-	logicalMsg, err := pglogrepl.Parse(xld.WALData)
-	if err != nil {
-		log.Printf("parse logical msg: %v", err)
-		return
-	}
-	msg, ok := logicalMsg.(*pglogrepl.LogicalDecodingMessage)
-	if !ok || msg.Prefix != prefix {
-		return
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(msg.Content, &payload); err != nil {
-		log.Printf("decode payload: %v raw=%q", err, string(msg.Content))
-		return
-	}
-	log.Printf("received logical message lsn=%s payload=%v", xld.WALStart, payload)
 }
 
 func quoteIdent(id string) string {

@@ -1,7 +1,8 @@
 services:
-  postgres:
+  # Source: holds the real `orders` table; WAL decoded logically and streamed.
+  pg_source:
     image: postgres:16
-    container_name: wal_demo_pg
+    container_name: wal_demo_src
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -19,7 +20,26 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgsrc:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d waldemo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Target: holds a duplicate `orders` table the consumer keeps in sync.
+  # It is an ordinary Postgres — no logical decoding needed on this side.
+  pg_target:
+    image: postgres:16
+    container_name: wal_demo_dst
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: waldemo
+    ports:
+      - "5434:5432"
+    volumes:
+      - pgdst:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d waldemo"]
       interval: 5s
@@ -27,4 +47,5 @@ services:
       retries: 10
 
 volumes:
-  pgdata:
+  pgsrc:
+  pgdst:
