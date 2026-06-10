@@ -1,0 +1,17 @@
+# golangci-lint config for the Go CDC engine (cmd/, internal/).
+# Run: golangci-lint run ./...   (install: https://golangci-lint.run/welcome/install/)
+version: "2"
+
+linters:
+  enable:
+    - errcheck      # unchecked errors — critical for the apply/replication loop
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+    - bodyclose
+    - nilerr
+
+run:
+  timeout: 3m

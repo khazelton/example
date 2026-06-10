@@ -9,3 +9,6 @@ webapp/.venv/
 .demo-run/
 __pycache__/
 *.egg-info/
+
+# Private per-user Claude notes
+CLAUDE.local.md

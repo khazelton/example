@@ -13,3 +13,11 @@ dependencies = [
 [project.scripts]
 # Runs a uvicorn Server that unblocks SSE streams on ctrl-c (see app/__main__.py).
 wal-demo-console = "app.__main__:main"
+
+# Lint/format the web console:  ruff check .   and   ruff format .
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]  # pyflakes, pycodestyle, isort, bugbear, pyupgrade
