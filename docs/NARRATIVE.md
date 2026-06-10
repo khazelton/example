@@ -5,6 +5,11 @@ happens when you run it. It doubles as a guided tour of PostgreSQL logical
 decoding — change-data capture (CDC) — for anyone who has never touched a
 replication slot.
 
+This narrative covers the **Go CDC demo** — the producer, consumer, replication
+slot, and apply loop. For the **browser console** that drives it (Start/Stop,
+the live sync badge, the query panels, the logs window), see the companion
+[`WEBAPP_NARRATIVE.md`](./WEBAPP_NARRATIVE.md).
+
 ---
 
 ## 1. The idea in one paragraph
@@ -294,3 +299,5 @@ and swap "apply to a second Postgres" for "publish to Kafka / call a webhook /
 update a search index". What you have then is the core of a CDC interface
 service — Postgres' WAL as the durable source of truth, a slot as the resumable
 cursor, and a decoder turning log records into a stream of events.
+
+- - -

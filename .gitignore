@@ -3,3 +3,9 @@
 /consumer
 *.exe
 .DS_Store
+
+# webapp
+webapp/.venv/
+.demo-run/
+__pycache__/
+*.egg-info/
