@@ -1,5 +1,7 @@
 # postgres-wal-demo
 
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 Demonstrates **change-data capture (CDC) over PostgreSQL logical WAL**: a producer
 drives a real `orders` table on a **source** database, and a consumer streams the
 source's write-ahead log off a logical replication slot, decodes the
@@ -117,3 +119,7 @@ make psql-dst    # psql shell on the target
   demo skips for simplicity.
 - **Two different DSNs.** The replication connection needs `replication=database`;
   the ordinary one must not have it. Keep them as separate env vars.
+
+## License
+
+[Apache License 2.0](LICENSE).
