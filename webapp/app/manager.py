@@ -336,8 +336,22 @@ class DemoManager:
         self._set(State.VERIFYING, "verifying no demo processes remain…")
         verification = await self._verify(consumer_graceful, down)
         self._state.last_verification = verification
+
+        # Demo over — erase the per-run log files. Services are stopped, so the
+        # only open handles were the children's inherited fds, now closed.
+        self._erase_logs()
+
         self._set(State.STOPPED, "stopped" if verification["ok"] else "stopped with warnings")
         return {"state": State.STOPPED.value, "verification": verification}
+
+    def _erase_logs(self) -> None:
+        for svc in (self.consumer, self.producer):
+            if svc.log_path is not None:
+                try:
+                    svc.log_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                svc.log_path = None
 
     async def _verify(self, consumer_graceful: bool, down: subprocess.CompletedProcess) -> dict:
         warnings: list[str] = []

@@ -16,7 +16,8 @@ import psycopg
 from .config import config
 
 ORDERS_QUERY = (
-    "SELECT id, total_cents, status, created_at FROM orders ORDER BY id"
+    "SELECT id, total_cents, status, created_at FROM orders "
+    "ORDER BY created_at DESC, id DESC"
 )
 
 # Button-driven snapshot: newest 10 rows, newest→oldest. `id` is BIGSERIAL, so
