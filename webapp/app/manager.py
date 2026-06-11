@@ -168,11 +168,42 @@ class DemoManager:
         try:
             os.killpg(svc.pgid, sig)
         except ProcessLookupError:
-            pass
+            pass  # group already gone
+        except PermissionError:
+            pass  # pgid recycled to a group we don't own — our processes are gone
+
+    @staticmethod
+    def _group_alive(pgid: int | None) -> bool:
+        """True if any process in ``pgid`` still exists.
+
+        Liveness must be judged on the whole group, not ``svc.proc`` (the ``make``
+        wrapper): ``make`` -> ``go run`` exits the instant it forwards SIGINT, but
+        the compiled binary it spawned lives on in the same group. Polling the
+        wrapper alone reports a clean stop while that child is orphaned — exactly
+        the ``go run`` footgun the demo warns about. ``killpg(pgid, 0)`` signals
+        nothing and raises ProcessLookupError only when the group is truly empty.
+        """
+        if pgid is None:
+            return False
+        try:
+            os.killpg(pgid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # The pgid now belongs to a group we don't own — our children fully
+            # exited and the kernel recycled the id. Our processes are gone, and
+            # signalling it would (rightly) raise EPERM, so report it as gone.
+            return False
 
     async def _stop_service(self, svc: Service, timeout: int) -> bool:
-        """SIGINT the group, wait, escalate to SIGKILL. Returns True if graceful."""
-        if not svc.running:
+        """SIGINT the group, wait, escalate to SIGKILL. Returns True if graceful.
+
+        Waits on the whole process group emptying — not just the ``make`` wrapper —
+        so the consumer's slot-drop actually completes and no compiled child is
+        left behind.
+        """
+        if svc.pgid is None or not self._group_alive(svc.pgid):
             return True
         # If the group was paused (SIGSTOP) it can't act on SIGINT until
         # continued; SIGCONT first. Harmless for a running group.
@@ -180,16 +211,26 @@ class DemoManager:
         self._signal_group(svc, signal.SIGINT)
         deadline = time.time() + timeout
         while time.time() < deadline:
-            if svc.proc.poll() is not None:
+            if not self._group_alive(svc.pgid):
+                await self._reap(svc)
                 return True
             await asyncio.sleep(0.25)
-        # Timed out — hard kill the whole group.
+        # Timed out — hard kill the whole group, then confirm it drained.
         self._signal_group(svc, signal.SIGKILL)
+        kill_deadline = time.time() + 5
+        while time.time() < kill_deadline and self._group_alive(svc.pgid):
+            await asyncio.sleep(0.1)
+        await self._reap(svc)
+        return False
+
+    async def _reap(self, svc: Service) -> None:
+        """Reap the wrapper so it doesn't linger as a zombie."""
+        if svc.proc is None:
+            return
         try:
             await asyncio.to_thread(svc.proc.wait, 5)
         except Exception:  # noqa: BLE001
             pass
-        return False
 
     # ---- start ---------------------------------------------------------
 
@@ -361,10 +402,12 @@ class DemoManager:
         if containers:
             warnings.append(f"containers still present: {', '.join(containers)}")
 
-        # 2/3. No demo processes + handles reaped.
+        # 2/3. No demo processes + handles reaped. Judge on the whole group, not
+        # svc.running (the make wrapper) — the orphaned compiled child lives on in
+        # the group after the wrapper exits.
         for svc in (self.consumer, self.producer):
-            if svc.running:
-                warnings.append(f"{svc.name} process still running (pgid {svc.pgid})")
+            if self._group_alive(svc.pgid):
+                warnings.append(f"{svc.name} process group still running (pgid {svc.pgid})")
         processes = await asyncio.to_thread(self._scan_processes)
         if processes:
             warnings.append(f"stray demo processes: {processes}")
@@ -412,9 +455,19 @@ class DemoManager:
         except Exception:  # noqa: BLE001
             return []
         hits = []
+        own_pid = str(os.getpid())
         for ln in out.stdout.splitlines():
-            # Skip our own webapp/uvicorn and unrelated matches.
+            parts = ln.split(maxsplit=1)
+            pid = parts[0] if parts else ""
+            # Skip our own webapp/uvicorn, the scan itself, and shell/grep lines
+            # that merely mention "producer"/"consumer" in their text (e.g. a
+            # `pgrep ... producer` or an `echo "...consumer..."`) rather than
+            # being an actual demo binary.
+            if pid == own_pid:
+                continue
             if "uvicorn" in ln or "webapp" in ln:
+                continue
+            if any(tok in ln for tok in ("pgrep", "grep ", "/grep", " echo ", "echo \"")):
                 continue
             if PROC_PATTERN.search(ln) or "go run ./cmd/" in ln:
                 hits.append(ln.strip())

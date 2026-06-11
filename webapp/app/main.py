@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -82,9 +84,22 @@ async def api_start(wipe: bool = False):
     return JSONResponse(manager.snapshot, status_code=202)
 
 
+def _request_server_exit() -> None:
+    """Trigger the console's own graceful shutdown.
+
+    SIGINT to our PID fires _Server.handle_exit (see __main__.py): it sets
+    _shutdown to unblock SSE streams and tells uvicorn to exit. Lifespan shutdown
+    still runs, but skips its teardown because the demo is already STOPPED.
+    """
+    os.kill(os.getpid(), signal.SIGINT)
+
+
 @app.post("/api/stop")
 async def api_stop():
     result = await manager.stop()
+    # The demo is down — terminate the console too. Defer briefly so this HTTP
+    # response (with the verification result) flushes before the server exits.
+    asyncio.get_running_loop().call_later(1.0, _request_server_exit)
     return JSONResponse(result)
 
 
