@@ -3079,3 +3079,22 @@ kh@MacBookPro fab1 % claude
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
   ? for shortcuts · ← for agents
 ```
+...
+※ recap: Goal: a PostgreSQL WAL CDC demo with a Go app and a web console. Latest work restructured the root README into a repo overview
+  linking both component READMEs, committed and pushed as fbad04c. Next action is yours: nothing pending. (disable recaps in /config)
+
+❯ a fine day's work.
+
+⏺ Solid run. From custom WAL messages → full table CDC across two Postgres, web console on top, licensed, documented, and shipped public.
+  🪨
+
+  Rest up.
+
+✻ Baked for 3s
+
+  Press Ctrl-C again to exit
+...
+
+Resume this session with:
+claude --resume 7c0ccc1e-e68d-45bd-b3b5-fa3c1f4ecd91
+kh@MacBookPro fab1 %

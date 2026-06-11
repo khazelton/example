@@ -92,3 +92,6 @@ Three components, three DSNs — keep them straight (a common stumble):
   while INSERTs still flow (confusing half-working state).
 - **Set `PG_DROP_SLOT_ON_EXIT=false`** to keep the slot and resume from its stored LSN
   across restarts (real CDC behavior); default `true` drops it as a demo convenience.
+
+
+  produce a specification for a python web app with a 'stert demo' that runs 'make up', then 'make consumer', then 'make producer'. include a 'stop demo' button that cleanly stops all the demo services and confirms that there are no running processes from the demo.  After all services are up and running, display a dynamic side-by-side display of the producer db table on the left and the consumer db table on the right.

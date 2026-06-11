@@ -1,5 +1,9 @@
 # WAL Demo Console (Web App) — Full Narrative
 
+As of June 11: Relaunch with python -m app (from webapp/, venv active)
+  whenever you want another run. Note the Stop button now also shuts the console
+  itself down (§6), so a relaunch is needed after every stop.
+
 A start-to-finish account of the **browser console** that drives the PostgreSQL
 WAL replication demo. It is the companion to [`NARRATIVE.md`](./NARRATIVE.md),
 which describes the Go CDC demo itself (producer, consumer, slot, apply loop).
@@ -59,7 +63,9 @@ python -m app            # or: wal-demo-console   (host/port via DEMO_HOST/DEMO_
 Requirements are the demo's own: `docker`, `docker compose`, `make`, and `go` on
 `PATH`, run from a checkout where `../Makefile` and `../docker-compose.yml` exist.
 Stopping the server (ctrl-c) also tears the demo down, so you never leak a slot by
-quitting.
+quitting. The reverse is true too: clicking **Stop demo** in the browser shuts the
+console *server* down once teardown is verified (§6), so the process exits on its
+own and you relaunch for the next run.
 
 ---
 
@@ -81,7 +87,7 @@ Two badges:
 | Control | What it does |
 |---------|--------------|
 | **▶ Start demo** | Runs the full bring-up sequence (§5). Enabled only from `IDLE`/`STOPPED`/`ERROR`. |
-| **■ Stop demo** | Graceful teardown + verification (§6). |
+| **■ Stop demo** | Graceful teardown + verification, then the console shuts *itself* down (§6). |
 | **⏸ Pause listener / ▶ Resume listener** | Freezes/wakes the consumer to simulate a listener outage (§7). Enabled only while `RUNNING`. |
 | **Start fresh (wipe data)** | A checkbox: when set, Start runs `make clean` first, so the target is rebuilt from an *empty* database — entirely from the WAL stream. |
 | **⟳ Query tables (newest 10)** | Snapshots both tables on demand (§4.3). Always enabled. |
@@ -96,12 +102,12 @@ result.
 Each click of **⟳ Query tables** calls `GET /api/query`, which runs
 
 ```sql
-SELECT * FROM orders ORDER BY id DESC LIMIT 10
+SELECT * FROM orders ORDER BY created_at DESC, id DESC LIMIT 10
 ```
 
-against **both** databases and returns the newest 10 rows of each, newest→oldest
-(`id` is `BIGSERIAL`, so descending id is newest-first). The results render under
-the controls in two panels:
+against **both** databases and returns the newest 10 rows of each, newest→oldest —
+the same ordering as the live full read behind the sync badge, so the panels and
+the badge never disagree. The results render under the controls in two panels:
 
 - **PRODUCER** (left) — the **source** table, port 5433, where the producer writes.
 - **LISTENER** (right) — the **target** table, port 5434, the WAL-replicated copy.
@@ -172,9 +178,23 @@ binary (and its slot) dies on stop. This is the web-app counterpart to the
    `consumer`/`producer` processes (a `pgrep` fallback catches the go-run orphan),
    and **no leftover replication slot** on the source. Anything amiss becomes a
    warning.
-5. **`STOPPED`** — "stopped" or "stopped with warnings". The verification result
-   (`ok` + warnings + container/process/slot findings) is returned and shown in
-   the status strip.
+5. **`STOPPED`** — "stopped" or "stopped with warnings". The per-run log files
+   (`.demo-run/{consumer,producer}.log`) are erased — the services are gone, so the
+   only handles were the children's inherited fds, now closed. The verification
+   result (`ok` + warnings + container/process/slot findings) is returned and shown
+   in the status strip.
+6. **The console exits.** Once the verification response has flushed, `/api/stop`
+   schedules a SIGINT to the console's own PID (~1s later), driving the same clean
+   shutdown as a terminal ctrl-c: SSE streams unblock, connections drain, lifespan
+   teardown runs (and no-ops, since the demo is already `STOPPED`). The browser's
+   event stream drops and the server process is gone — relaunch with `python -m app`
+   for the next run.
+
+Liveness in steps 2 and 4 is judged on the whole **process group**, never on the
+`make` wrapper alone: `make consumer` is `go run …`, whose wrapper exits the instant
+it forwards SIGINT while the compiled binary (holding the slot) lives on in the same
+group. Polling the wrapper would report a clean stop while that child is orphaned —
+exactly the `go run` footgun. `killpg(pgid, 0)` is used as the liveness probe.
 
 This verification is the web app's reason to exist beyond convenience: it turns
 "I think the demo stopped" into a checked fact, surfacing exactly the orphaned
@@ -208,8 +228,8 @@ listener never comes back.
 | `/api/stop` | POST | Graceful teardown + verification. |
 | `/api/pause` / `/api/resume` | POST | Freeze / wake the consumer. |
 | `/api/status` | GET | Current manager snapshot (used on SSE reconnect). |
-| `/api/tables` | GET | Full read of both tables (`ORDER BY id`). |
-| `/api/query` | GET | Newest-10 snapshot of both tables (`ORDER BY id DESC LIMIT 10`). |
+| `/api/tables` | GET | Full read of both tables (`ORDER BY created_at DESC, id DESC`). Drives the live sync badge. |
+| `/api/query` | GET | Newest-10 snapshot of both tables (`ORDER BY created_at DESC, id DESC LIMIT 10`). Drives the query panels. |
 | `/events` | GET | Server-Sent Events stream. |
 
 The **`/events`** stream is the live wire. It emits:

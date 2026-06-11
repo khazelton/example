@@ -51,7 +51,7 @@ function keyset(rows) {
   return s;
 }
 
-// Rows arrive newest→oldest already (ORDER BY id DESC) — render as-is.
+// Rows arrive newest→oldest already (ORDER BY created_at DESC, id DESC) — render as-is.
 function renderTable(tbodyId, rows, otherKeys) {
   const tbody = document.querySelector(`#${tbodyId} tbody`);
   tbody.innerHTML = "";
@@ -68,7 +68,7 @@ function renderTable(tbodyId, rows, otherKeys) {
   }
 }
 
-// Button-driven: SELECT * ... ORDER BY id DESC LIMIT 10 on both tables.
+// Button-driven: SELECT * ... ORDER BY created_at DESC, id DESC LIMIT 10 on both tables.
 function renderQuery(data) {
   const src = data.source || [];
   const tgt = data.target || [];

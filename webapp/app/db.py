@@ -20,9 +20,11 @@ ORDERS_QUERY = (
     "ORDER BY created_at DESC, id DESC"
 )
 
-# Button-driven snapshot: newest 10 rows, newest→oldest. `id` is BIGSERIAL, so
-# descending id == newest first.
-ORDERS_SNAPSHOT_QUERY = "SELECT * FROM orders ORDER BY id DESC LIMIT 10"
+# Button-driven snapshot: newest 10 rows, newest→oldest — same ordering as the
+# live full read (ORDERS_QUERY) so the panels and sync badge agree.
+ORDERS_SNAPSHOT_QUERY = (
+    "SELECT * FROM orders ORDER BY created_at DESC, id DESC LIMIT 10"
+)
 
 SLOT_ACTIVE_QUERY = (
     "SELECT active FROM pg_replication_slots WHERE slot_name = %s"
