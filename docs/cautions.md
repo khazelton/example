@@ -4,7 +4,7 @@ date: 2026-07-19 16:30
 author: Keith Hazelton and Fable 5
 ---
 
-## 7. The traps worth knowing
+## 1. The traps worth knowing
 
 1. **Port already allocated.** Two instances plus any local Postgres → we map host
    ports 5433 (source) and 5434 (target), leaving 5432 free.
