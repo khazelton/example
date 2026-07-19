@@ -1,8 +1,8 @@
 ---
-layout: plainer
-title: Cautions for Near-Real-Time Updates
+title: Create a simple documentation workflow and publication process
+date: 2026-07-19 16:30
+author: Keith Hazelton and Fable 5
 ---
-
 
 ## 7. The traps worth knowing
 
