@@ -1,3 +1,7 @@
+---
+layout: plainer
+title: Cautions for Near-Real-Time Updates
+---
 
 
 ## 7. The traps worth knowing
